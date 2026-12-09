@@ -13,7 +13,7 @@ SELECT
     doc_id,
     policy_number,
     insured_name,
-    SNOWFLAKE.CORTEX.COMPLETE(
+    AI_COMPLETE(
         'llama3.1-70b',
         'Extract prior claims from this loss run as a JSON object with keys: ' ||
         '{"claim_count": int, "summary_total_incurred": number, "perils": [string]}. ' ||

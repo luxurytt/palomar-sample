@@ -43,8 +43,8 @@ WITH scored AS (
             WHEN fein_a IS NOT NULL AND fein_b IS NOT NULL AND fein_a != fein_b THEN 0.0 -- Hard FEIN Veto
             WHEN unit_a IS NOT NULL AND unit_b IS NOT NULL AND unit_a != unit_b THEN 0.0 -- Hard Suite Veto
             ELSE VECTOR_COSINE_SIMILARITY(
-                SNOWFLAKE.CORTEX.EMBED_TEXT_768('e5-base-v2', record_a),
-                SNOWFLAKE.CORTEX.EMBED_TEXT_768('e5-base-v2', record_b)
+                AI_EMBED('snowflake-arctic-embed-m-v1.5', record_a),
+                AI_EMBED('snowflake-arctic-embed-m-v1.5', record_b)
             )
         END AS sim_score
     FROM PROD_DB.MDM.GOLDEN_ENTITY_TEST_SET
@@ -176,8 +176,8 @@ candidates AS (
             WHEN b.fein IS NOT NULL AND b.fein != p.fein THEN 0.0000 -- Hard FEIN Veto
             WHEN b.unit IS NOT NULL AND p.unit IS NOT NULL AND b.unit != p.unit THEN 0.0000 -- Hard Suite Veto
             ELSE VECTOR_COSINE_SIMILARITY(
-                SNOWFLAKE.CORTEX.EMBED_TEXT_768('e5-base-v2', b.insured_name || ' ' || b.street_address),
-                SNOWFLAKE.CORTEX.EMBED_TEXT_768('e5-base-v2', p.insured_name || ' ' || p.street_address)
+                AI_EMBED('snowflake-arctic-embed-m-v1.5', b.insured_name || ' ' || b.street_address),
+                AI_EMBED('snowflake-arctic-embed-m-v1.5', p.insured_name || ' ' || p.street_address)
             )
         END AS sim_score
     FROM valid_brd b
@@ -198,7 +198,7 @@ SELECT
     sim_score::NUMBER(5,4),
     CASE
         WHEN sim_score BETWEEN 0.85 AND 0.9599 THEN
-            SNOWFLAKE.CORTEX.COMPLETE(
+            AI_COMPLETE(
                 'llama3.1-70b',
                 'Compare these two commercial insurance entities and reply in 15 words whether they are the same business: A="' ||
                 brd_name || '" vs B="' || pa_name || '"'
