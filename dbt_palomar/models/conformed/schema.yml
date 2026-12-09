@@ -1,0 +1,62 @@
+version: 2
+
+models:
+  - name: dim_insured
+    description: "Canonical golden insured dimension."
+    columns:
+      - name: golden_insured_id
+        tests: [unique, not_null]
+      - name: fein
+        config:
+          tags: ["pii_confidential"]
+
+  - name: dim_broker
+    description: "Canonical golden broker dimension."
+    columns:
+      - name: golden_broker_id
+        tests: [unique, not_null]
+
+  - name: dim_location
+    description: "Canonical geocoded location & building dimension for catastrophe risk."
+    columns:
+      - name: golden_location_id
+        tests: [unique, not_null]
+
+  - name: fct_policy_valuation
+    description: "True bitemporal policy valuation at (valuation_date, coverage_month, golden_policy_id) grain."
+    config:
+      contract:
+        enforced: true
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [valuation_date, coverage_month, golden_policy_id]
+    columns:
+      - name: valuation_date
+        data_type: date
+        tests: [not_null]
+      - name: coverage_month
+        data_type: date
+        tests: [not_null]
+      - name: golden_policy_id
+        data_type: string
+        tests: [not_null]
+      - name: golden_insured_id
+        data_type: string
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_insured')
+              field: golden_insured_id
+      - name: golden_broker_id
+        data_type: string
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_broker')
+              field: golden_broker_id
+      - name: written_premium
+        data_type: number(18,2)
+      - name: earned_premium
+        data_type: number(18,2)
+      - name: incurred_loss
+        data_type: number(18,2)

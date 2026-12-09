@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+*.pyc
+.env
+dbt_palomar/target/
+dbt_palomar/dbt_packages/
+dbt_palomar/logs/
+profiles.yml
+.terraform/
+*.tfstate*

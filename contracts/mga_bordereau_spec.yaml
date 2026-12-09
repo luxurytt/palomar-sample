@@ -1,0 +1,34 @@
+# External Data Interface Specification: MGA Monthly Bordereau
+# Used to validate partner CSV/Excel drops before landing in conformed layers.
+contract_name: mga_monthly_bordereau_v1
+owner: data-architecture@palomar
+target_table: RAW_DB.INSURANCE.RAW_MGA_BORDEREAU
+quarantine_table: RAW_DB.QUARANTINE.BORDEREAU_ERRORS
+
+required_columns:
+  - name: bordereau_row_id
+    type: string
+    nullable: false
+  - name: policy_number
+    type: string
+    nullable: false
+    regex: "^PLM-[0-9]{4}-[0-9]{5}$"
+  - name: insured_name
+    type: string
+    nullable: false
+  - name: effective_date
+    type: date
+    nullable: false
+  - name: written_premium
+    type: number
+    min: -5000000
+    max: 10000000
+  - name: line_of_business
+    type: string
+    allowed_values: ["COMMERCIAL_PROP", "EARTHQUAKE", "INLAND_MARINE", "BUILDERS_RISK"]
+
+reconciliation_rules:
+  - name: non_null_premium
+    rule: "written_premium IS NOT NULL AND written_premium != 0"
+  - name: valid_effective_year
+    rule: "YEAR(effective_date) BETWEEN 2020 AND 2027"

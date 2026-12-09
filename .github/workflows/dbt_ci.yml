@@ -1,0 +1,32 @@
+name: dbt_ci_cd
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  dbt_build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dbt-snowflake
+        run: pip install dbt-snowflake
+      - name: Run dbt deps & build (DEV on PR, PROD on main)
+        working-directory: dbt_palomar
+        env:
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          SNOWFLAKE_PASSWORD: ${{ secrets.SNOWFLAKE_PASSWORD }}
+        run: |
+          dbt deps
+          if [ "${{ github.ref }}" == "refs/heads/main" ]; then
+            dbt snapshot --target prod
+            dbt build --target prod
+          else
+            dbt build --target dev
+          fi

@@ -1,0 +1,24 @@
+# Copy to ~/.dbt/profiles.yml and fill in your Snowflake trial account & credentials
+palomar_snowflake:
+  target: dev
+  outputs:
+    dev:
+      type: snowflake
+      account: "<YOUR_ORG>-<YOUR_ACCOUNT>"
+      user: "<YOUR_USER>"
+      password: "<YOUR_PASSWORD>"
+      role: ROLE_AI_ENGINEER
+      database: DEV_DB
+      warehouse: WH_DBT_ETL
+      schema: CONFORMED
+      threads: 4
+    prod:
+      type: snowflake
+      account: "<YOUR_ORG>-<YOUR_ACCOUNT>"
+      user: "<YOUR_USER>"
+      password: "<YOUR_PASSWORD>"
+      role: SVC_DBT_PROD
+      database: PROD_DB
+      warehouse: WH_DBT_ETL
+      schema: CONFORMED
+      threads: 4

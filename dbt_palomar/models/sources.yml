@@ -1,0 +1,17 @@
+version: 2
+
+sources:
+  - name: raw_insurance
+    database: RAW_DB
+    schema: INSURANCE
+    tables:
+      - name: RAW_POLICY_ADMIN
+      - name: RAW_TPA_CLAIMS
+      - name: RAW_MGA_BORDEREAU
+      - name: RAW_UNSTRUCTURED_DOCS
+
+  - name: mdm
+    database: PROD_DB
+    schema: MDM
+    tables:
+      - name: ENTITY_CROSSWALK

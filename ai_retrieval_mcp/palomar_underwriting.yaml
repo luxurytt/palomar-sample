@@ -1,0 +1,57 @@
+name: palomar_underwriting_model
+description: "Governed Semantic Layer for Palomar P&C Policy Valuation and Exposure."
+
+tables:
+  - name: policy_valuation
+    base_table:
+      database: PROD_DB
+      schema: CONFORMED
+      table: FCT_POLICY_VALUATION
+    time_dimensions:
+      - name: valuation_date
+        expr: VALUATION_DATE
+        data_type: DATE
+        synonyms: ["as of date", "close date", "valuation"]
+      - name: coverage_month
+        expr: COVERAGE_MONTH
+        data_type: DATE
+        synonyms: ["accident month", "earned month"]
+    dimensions:
+      - name: golden_policy_id
+        expr: GOLDEN_POLICY_ID
+        data_type: TEXT
+      - name: golden_broker_id
+        expr: GOLDEN_BROKER_ID
+        data_type: TEXT
+    measures:
+      - name: written_premium
+        expr: WRITTEN_PREMIUM
+        data_type: NUMBER
+        default_aggregation: sum
+      - name: earned_premium
+        expr: EARNED_PREMIUM
+        data_type: NUMBER
+        default_aggregation: sum
+      - name: incurred_loss
+        expr: INCURRED_LOSS
+        data_type: NUMBER
+        default_aggregation: sum
+
+metrics:
+  - name: loss_ratio
+    description: "Incurred loss divided by earned premium."
+    expr: SUM(incurred_loss) / NULLIF(SUM(earned_premium), 0)
+    synonyms: ["LR", "loss performance"]
+
+verified_queries:
+  - name: loss_ratio_by_valuation_date
+    question: "What is our cumulative loss ratio as of each valuation date?"
+    sql: |
+      SELECT valuation_date,
+             SUM(written_premium) AS written_premium,
+             SUM(earned_premium) AS earned_premium,
+             SUM(incurred_loss) AS incurred_loss,
+             ROUND(SUM(incurred_loss) / NULLIF(SUM(earned_premium), 0), 4) AS loss_ratio
+      FROM prod_db.conformed.fct_policy_valuation
+      GROUP BY 1
+      ORDER BY 1
