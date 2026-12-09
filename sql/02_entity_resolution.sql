@@ -85,7 +85,7 @@ SELECT DISTINCT
     'POLICY',
     source_system,
     policy_number AS source_id,
-    'POL-' || RIGHT(REGEXP_REPLACE(policy_number, '[^0-9]', ''), 5) AS golden_id,
+    'POL-' || REGEXP_REPLACE(policy_number, '[^0-9]', '') AS golden_id,
     'NORM_POL_NUM',
     1.0000,
     'Normalized policy number',
@@ -98,7 +98,7 @@ SELECT DISTINCT
     'POLICY',
     source_system,
     policy_number_raw AS source_id,
-    'POL-' || RIGHT(REGEXP_REPLACE(policy_number_raw, '[^0-9]', ''), 5) AS golden_id,
+    'POL-' || REGEXP_REPLACE(policy_number_raw, '[^0-9]', '') AS golden_id,
     'NORM_POL_NUM_CLEANED',
     0.9900,
     'Stripped spaces/hyphens from TPA feed',
@@ -215,7 +215,7 @@ SELECT DISTINCT
     'INSURED',
     t.source_system,
     t.source_insured_id,
-    p.golden_id,
+    'INS-' || REPLACE(pa.fein, '-', '') AS golden_id,
     CASE WHEN t.fein_raw = pa.fein THEN 'EXACT_FEIN' ELSE 'POL_LINK_HITL' END,
     CASE WHEN t.fein_raw = pa.fein THEN 1.0000 ELSE 0.9500 END,
     'Resolved via policy ' || t.policy_number_raw,
@@ -225,7 +225,7 @@ FROM RAW_DB.INSURANCE.RAW_TPA_CLAIMS t
 JOIN PROD_DB.MDM.ENTITY_CROSSWALK p
   ON p.entity_type = 'POLICY' AND p.source_id = t.policy_number_raw
 JOIN (SELECT DISTINCT policy_number, fein FROM RAW_DB.INSURANCE.RAW_POLICY_ADMIN) pa
-  ON 'POL-' || RIGHT(REGEXP_REPLACE(pa.policy_number, '[^0-9]', ''), 5) = p.golden_id
+  ON 'POL-' || REGEXP_REPLACE(pa.policy_number, '[^0-9]', '') = p.golden_id
 QUALIFY ROW_NUMBER() OVER (PARTITION BY t.source_insured_id ORDER BY t.recorded_ts) = 1;
 
 INSERT INTO PROD_DB.MDM.ENTITY_CROSSWALK
