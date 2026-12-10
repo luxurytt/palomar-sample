@@ -1,0 +1,19 @@
+# Password-free profiles.yml for Snowsight Native dbt Projects
+# (Uses your active Snowflake session credentials — safe for Git!)
+palomar_snowflake:
+  target: prod
+  outputs:
+    dev:
+      type: snowflake
+      role: ROLE_AI_ENGINEER
+      database: DEV_DB
+      warehouse: WH_DBT_ETL
+      schema: CONFORMED
+      threads: 4
+    prod:
+      type: snowflake
+      role: SVC_DBT_PROD
+      database: PROD_DB
+      warehouse: WH_DBT_ETL
+      schema: CONFORMED
+      threads: 4
