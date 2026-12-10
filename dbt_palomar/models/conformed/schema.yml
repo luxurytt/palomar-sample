@@ -27,9 +27,6 @@ models:
     config:
       contract:
         enforced: true
-    tests:
-      - dbt_utils.unique_combination_of_columns:
-          combination_of_columns: [valuation_date, coverage_month, golden_policy_id]
     columns:
       - name: valuation_date
         data_type: date

@@ -1,0 +1,17 @@
+palomar_snowflake:
+  target: prod
+  outputs:
+    dev:
+      type: snowflake
+      role: ROLE_AI_ENGINEER
+      warehouse: WH_DBT_ETL
+      database: DEV_DB
+      schema: CONFORMED
+      threads: 4
+    prod:
+      type: snowflake
+      role: SVC_DBT_PROD
+      warehouse: WH_DBT_ETL
+      database: PROD_DB
+      schema: CONFORMED
+      threads: 4
