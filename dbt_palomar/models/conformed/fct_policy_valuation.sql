@@ -1,7 +1,8 @@
 {{ config(
     materialized='incremental',
     unique_key=['valuation_date', 'coverage_month', 'golden_policy_id'],
-    cluster_by=['valuation_date', 'golden_policy_id']
+    cluster_by=['valuation_date', 'golden_policy_id'],
+    on_schema_change='fail'
 ) }}
 
 WITH valuation_dates AS (
