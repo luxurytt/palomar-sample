@@ -109,12 +109,15 @@ feature_cols = ["BROKER_LOSS_RATIO", "BROKER_ACTIVE_POLICIES", "LOCATION_TIV", "
 model = xgb.XGBClassifier(n_estimators=20, max_depth=3, random_state=42)
 model.fit(pdf[feature_cols], pdf["TARGET_HIGH_PREMIUM"])
 
+session.use_database("ML_DB")
+session.use_schema("MODELS")
+
 reg = Registry(session=session, database_name="ML_DB", schema_name="MODELS")
 mv = reg.log_model(
     model=model,
     model_name="SUBMISSION_RISK_XGB",
     version_name="v1",
-    sample_input_data=training_ds.read.to_snowpark_dataframe().select(feature_cols),
+    sample_input_data=training_ds.read.to_snowpark_dataframe().select(feature_cols).fillna(0),
     metrics={"train_rows": len(pdf)},
     comment="Trained on BROKER_RISK_FEATURES:v1 and LOCATION_CAT_EXPOSURE:v1",
 )
