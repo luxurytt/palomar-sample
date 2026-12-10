@@ -50,6 +50,7 @@ broker_fv = fs.register_feature_view(
     ),
     version="v1",
     block=True,
+    overwrite=True,
 )
 
 # 4. FeatureView 2: Geospatial Catastrophe Exposure Features (ST_DISTANCE)
@@ -60,11 +61,11 @@ cat_df = session.sql("""
         MAX(e.tiv_amount) AS location_tiv,
         SUM(e.aal_cat_model) AS location_total_aal,
         -- Distance in km to San Andreas / Coastline reference point (Geospatial!)
-        ROUND(ST_DISTANCE(l.geo_point, ST_MAKEPOINT(-118.495110, 34.011890)) / 1000, 2) AS dist_to_coast_ref_km
+        MAX(ROUND(ST_DISTANCE(l.geo_point, ST_MAKEPOINT(-118.495110, 34.011890)) / 1000, 2)) AS dist_to_coast_ref_km
     FROM PROD_DB.CONFORMED.FCT_EXPOSURE_VALUATION e
     JOIN PROD_DB.CONFORMED.DIM_LOCATION l
       ON e.golden_location_id = l.golden_location_id
-    GROUP BY 1, 2, l.geo_point
+    GROUP BY 1, 2
 """)
 
 cat_fv = fs.register_feature_view(
@@ -78,6 +79,7 @@ cat_fv = fs.register_feature_view(
     ),
     version="v1",
     block=True,
+    overwrite=True,
 )
 
 # 5. Create Training Spine & Generate Leak-Free ASOF JOIN Dataset
