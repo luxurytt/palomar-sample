@@ -34,33 +34,50 @@ INSERT INTO PROD_DB.MDM.GOLDEN_ENTITY_TEST_SET VALUES
 ('P7','INSURED','Redwood Tech Campus LP, 1500 Sand Hill Rd, Menlo Park','94-6667777','Bldg A','Redwood Tech Campus, 1500 Sand Hill Rd, Menlo Park',NULL,'Bldg A',1),
 ('P8','INSURED','Catalina Island Ferry Co, 10 Berth Way, Long Beach','95-1239876',NULL,'Catalina Ferry Co, 10 Berth Way, Long Beach',NULL,NULL,1);
 
--- Measure Vector Similarity + Hard Vetoes on Golden Test Set
+-- Shared threshold config used by BOTH Golden Test Set evaluation AND Production Matching
+CREATE OR REPLACE TABLE PROD_DB.MDM.MATCH_CONFIG (
+    entity_type          STRING,
+    auto_merge_threshold NUMBER(5,4),
+    llm_hitl_threshold   NUMBER(5,4),
+    calibrated_at        TIMESTAMP_NTZ
+);
+
+INSERT INTO PROD_DB.MDM.MATCH_CONFIG VALUES
+('INSURED', 0.9600, 0.8500, CURRENT_TIMESTAMP());
+
+-- Measure Vector Similarity + Hard Vetoes on Golden Test Set using MATCH_CONFIG
 WITH scored AS (
     SELECT
-        pair_id,
-        human_label,
+        t.pair_id,
+        t.human_label,
+        c.auto_merge_threshold,
+        c.llm_hitl_threshold,
         CASE
-            WHEN fein_a IS NOT NULL AND fein_b IS NOT NULL AND fein_a != fein_b THEN 0.0 -- Hard FEIN Veto
-            WHEN unit_a IS NOT NULL AND unit_b IS NOT NULL AND unit_a != unit_b THEN 0.0 -- Hard Suite Veto
+            WHEN t.fein_a IS NOT NULL AND t.fein_b IS NOT NULL AND t.fein_a != t.fein_b THEN 0.0 -- Hard FEIN Veto
+            WHEN t.unit_a IS NOT NULL AND t.unit_b IS NOT NULL AND t.unit_a != t.unit_b THEN 0.0 -- Hard Suite Veto
             ELSE VECTOR_COSINE_SIMILARITY(
-                AI_EMBED('snowflake-arctic-embed-m-v1.5', record_a),
-                AI_EMBED('snowflake-arctic-embed-m-v1.5', record_b)
+                AI_EMBED('snowflake-arctic-embed-m-v1.5', t.record_a),
+                AI_EMBED('snowflake-arctic-embed-m-v1.5', t.record_b)
             )
         END AS sim_score
-    FROM PROD_DB.MDM.GOLDEN_ENTITY_TEST_SET
+    FROM PROD_DB.MDM.GOLDEN_ENTITY_TEST_SET t
+    JOIN PROD_DB.MDM.MATCH_CONFIG c ON t.entity_type = c.entity_type
 ),
 eval AS (
     SELECT
         *,
-        CASE WHEN sim_score >= 0.90 THEN 1 ELSE 0 END AS pred_auto_merge
+        CASE WHEN sim_score >= auto_merge_threshold THEN 1 ELSE 0 END AS pred_auto_merge,
+        CASE WHEN sim_score >= llm_hitl_threshold   THEN 1 ELSE 0 END AS pred_auto_or_llm
     FROM scored
 )
 SELECT
-    COUNT_IF(pred_auto_merge = 1 AND human_label = 1) AS true_positives,
-    COUNT_IF(pred_auto_merge = 1 AND human_label = 0) AS false_merges,
-    COUNT_IF(pred_auto_merge = 0 AND human_label = 1) AS missed_matches,
-    ROUND(true_positives / NULLIF(true_positives + false_merges, 0), 4) AS precision_score,
-    ROUND(true_positives / NULLIF(true_positives + missed_matches, 0), 4) AS recall_score
+    COUNT_IF(pred_auto_merge = 1 AND human_label = 1) AS auto_tp,
+    COUNT_IF(pred_auto_merge = 1 AND human_label = 0) AS auto_false_merges,
+    ROUND(auto_tp / NULLIF(auto_tp + auto_false_merges, 0), 4) AS auto_merge_precision,
+    COUNT_IF(pred_auto_or_llm = 1 AND human_label = 1) AS total_caught_tp,
+    COUNT_IF(pred_auto_or_llm = 1 AND human_label = 0) AS total_false_merges,
+    COUNT_IF(pred_auto_or_llm = 0 AND human_label = 1) AS missed_matches,
+    ROUND(total_caught_tp / NULLIF(total_caught_tp + missed_matches, 0), 4) AS overall_recall
 FROM eval;
 
 -- -----------------------------------------------------------------------------
@@ -186,28 +203,29 @@ candidates AS (
 )
 SELECT
     'INSURED',
-    source_system,
-    source_id,
-    CASE WHEN sim_score >= 0.85 THEN golden_id ELSE 'INS-NEW-' || source_id END,
+    cand.source_system,
+    cand.source_id,
+    CASE WHEN cand.sim_score >= cfg.llm_hitl_threshold THEN cand.golden_id ELSE 'INS-NEW-' || cand.source_id END,
     CASE
-        WHEN brd_fein = pa_fein THEN 'EXACT_FEIN'
-        WHEN sim_score >= 0.96  THEN 'ADDR_COSINE_AUTO'
-        WHEN sim_score >= 0.85  THEN 'LLM_JUDGE'
+        WHEN cand.brd_fein = cand.pa_fein THEN 'EXACT_FEIN'
+        WHEN cand.sim_score >= cfg.auto_merge_threshold THEN 'ADDR_COSINE_AUTO'
+        WHEN cand.sim_score >= cfg.llm_hitl_threshold   THEN 'LLM_JUDGE'
         ELSE 'NEW_ENTITY'
     END AS match_rule,
-    sim_score::NUMBER(5,4),
+    cand.sim_score::NUMBER(5,4),
     CASE
-        WHEN sim_score BETWEEN 0.85 AND 0.9599 THEN
+        WHEN cand.sim_score >= cfg.llm_hitl_threshold AND cand.sim_score < cfg.auto_merge_threshold THEN
             AI_COMPLETE(
                 'llama3.1-70b',
                 'Compare these two commercial insurance entities and reply in 15 words whether they are the same business: A="' ||
-                brd_name || '" vs B="' || pa_name || '"'
+                cand.brd_name || '" vs B="' || cand.pa_name || '"'
             )
         ELSE 'Deterministic / high-confidence vector match'
     END AS reasoning,
     '2026-01-01 00:00:00'::TIMESTAMP_NTZ,
     '9999-12-31 23:59:59'::TIMESTAMP_NTZ
-FROM candidates;
+FROM candidates cand
+JOIN PROD_DB.MDM.MATCH_CONFIG cfg ON cfg.entity_type = 'INSURED';
 
 -- E. Resolve TPA Insureds & CLAIMS
 INSERT INTO PROD_DB.MDM.ENTITY_CROSSWALK
