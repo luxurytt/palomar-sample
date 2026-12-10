@@ -114,7 +114,7 @@ mv = reg.log_model(
     model=model,
     model_name="SUBMISSION_RISK_XGB",
     version_name="v1",
-    sample_input_data=training_ds,
+    sample_input_data=training_ds.read.to_snowpark_dataframe().select(feature_cols),
     metrics={"train_rows": len(pdf)},
     comment="Trained on BROKER_RISK_FEATURES:v1 and LOCATION_CAT_EXPOSURE:v1",
 )
