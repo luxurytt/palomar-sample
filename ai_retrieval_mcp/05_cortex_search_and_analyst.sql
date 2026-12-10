@@ -27,7 +27,7 @@ WHERE doc_type = 'LOSS_RUN_PDF';
 CREATE OR REPLACE CORTEX SEARCH SERVICE ML_DB.RETRIEVAL.PALOMAR_DOCS_SEARCH
   ON doc_text
   ATTRIBUTES doc_type, policy_number, insured_name
-  WAREHOUSE = WH_BI_AGENT
+  WAREHOUSE = WH_ML
   TARGET_LAG = '1 day'
 AS (
     SELECT doc_id, doc_type, policy_number, insured_name, doc_text, created_at
