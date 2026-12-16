@@ -1,0 +1,81 @@
+{
+  "name": "pl_synapse_to_snowflake_policy_incremental",
+  "properties": {
+    "description": "Coexistence pipeline: incrementally exports Azure Synapse policy transactions (with 7-day lookback for late endorsements) to ADLS Gen2 Parquet -> Snowflake RAW_DB via Snowpipe, without disrupting legacy Synapse reporting.",
+    "parameters": {
+      "lookback_days": {
+        "type": "Int",
+        "defaultValue": 7
+      }
+    },
+    "activities": [
+      {
+        "name": "Copy_Synapse_To_ADLS_Parquet",
+        "type": "Copy",
+        "policy": {
+          "timeout": "0.01:00:00",
+          "retry": 2,
+          "retryIntervalInSeconds": 30
+        },
+        "typeProperties": {
+          "source": {
+            "type": "SqlDWSource",
+            "sqlReaderQuery": {
+              "value": "SELECT txn_id, 'POLICY_ADMIN' AS source_system, policy_number, source_insured_id, insured_name, fein, source_broker_id, broker_name, broker_npn, source_location_id, street_address, unit, city, state_code, zip5, latitude, longitude, line_of_business, peril_code, txn_type, effective_date, expiration_date, recorded_ts, written_premium_delta, earned_premium_delta, tiv_amount, limit_amount, deductible_amount, aal_cat_model, policy_status FROM dbo.policy_transactions WHERE recorded_ts >= DATEADD(day, -@{pipeline().parameters.lookback_days}, GETUTCDATE())",
+              "type": "Expression"
+            }
+          },
+          "sink": {
+            "type": "ParquetSink",
+            "storeSettings": {
+              "type": "AzureBlobFSWriteSettings"
+            },
+            "formatSettings": {
+              "type": "ParquetWriteSettings",
+              "fileExtension": ".parquet"
+            }
+          }
+        },
+        "inputs": [
+          {
+            "referenceName": "ds_synapse_policy_transactions",
+            "type": "DatasetReference"
+          }
+        ],
+        "outputs": [
+          {
+            "referenceName": "ds_adls_raw_policy_parquet",
+            "type": "DatasetReference",
+            "parameters": {
+              "folderPath": {
+                "value": "raw/synapse/policy_transactions/dt=@{formatDateTime(utcNow(), 'yyyy-MM-dd')}",
+                "type": "Expression"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "Log_Synapse_Control_Totals",
+        "type": "Lookup",
+        "dependsOn": [
+          {
+            "activity": "Copy_Synapse_To_ADLS_Parquet",
+            "dependencyConditions": ["Succeeded"]
+          }
+        ],
+        "typeProperties": {
+          "source": {
+            "type": "SqlDWSource",
+            "sqlReaderQuery": "SELECT CAST(GETUTCDATE() AS DATE) AS batch_date, COUNT(*) AS synapse_row_count, SUM(written_premium_delta) AS synapse_written_premium FROM dbo.policy_transactions"
+          },
+          "dataset": {
+            "referenceName": "ds_synapse_policy_transactions",
+            "type": "DatasetReference"
+          }
+        }
+      }
+    ],
+    "annotations": ["palomar-coexistence", "azure-synapse-to-snowflake", "sox-reconciled"]
+  }
+}
