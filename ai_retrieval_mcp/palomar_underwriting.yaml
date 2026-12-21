@@ -38,20 +38,48 @@ tables:
         default_aggregation: sum
 
 metrics:
-  - name: loss_ratio
-    description: "Incurred loss divided by earned premium."
+  # Governed multi-org metric variations over ONE conformed table (zero forked ETL, zero ambiguous naming!)
+  - name: finance_calendar_loss_ratio
+    description: "Finance / GL Close definition: cumulative incurred loss divided by cumulative earned premium as of a valuation_date (across all coverage months)."
     expr: SUM(incurred_loss) / NULLIF(SUM(earned_premium), 0)
-    synonyms: ["LR", "loss performance"]
+    synonyms: ["calendar loss ratio", "GL loss ratio", "financial close LR", "loss_ratio"]
+
+  - name: actuarial_accident_month_loss_ratio
+    description: "Actuarial pricing/reserving definition: incurred loss divided by earned premium sliced by coverage_month (accident period) at a specific valuation_date."
+    expr: SUM(incurred_loss) / NULLIF(SUM(earned_premium), 0)
+    synonyms: ["accident period loss ratio", "cohort loss ratio", "actuarial LR"]
+
+  - name: underwriting_written_loss_ratio
+    description: "Underwriting / Broker monitoring definition: incurred loss divided by written premium (early signal before premium fully earns)."
+    expr: SUM(incurred_loss) / NULLIF(SUM(written_premium), 0)
+    synonyms: ["written loss ratio", "broker LR", "underwriting LR"]
 
 verified_queries:
-  - name: loss_ratio_by_valuation_date
-    question: "What is our cumulative loss ratio as of each valuation date?"
+  - name: finance_loss_ratio_by_valuation_date
+    question: "What is our Finance calendar-basis cumulative loss ratio as of each valuation date?"
     sql: |
       SELECT valuation_date,
              SUM(written_premium) AS written_premium,
              SUM(earned_premium) AS earned_premium,
              SUM(incurred_loss) AS incurred_loss,
-             ROUND(SUM(incurred_loss) / NULLIF(SUM(earned_premium), 0), 4) AS loss_ratio
+             ROUND(SUM(incurred_loss) / NULLIF(SUM(earned_premium), 0), 4) AS finance_calendar_loss_ratio
+      FROM prod_db.conformed.fct_policy_valuation
+      GROUP BY 1
+      ORDER BY 1
+
+  - name: actuarial_loss_triangle_by_coverage_month
+    question: "Show the Actuarial loss development triangle by coverage month across valuation dates."
+    sql: |
+      SELECT coverage_month,
+             ROUND(SUM(CASE WHEN valuation_date = DATE '2026-01-31' THEN incurred_loss ELSE 0 END), 2) AS val_2026_01_31,
+             ROUND(SUM(CASE WHEN valuation_date = DATE '2026-02-28' THEN incurred_loss ELSE 0 END), 2) AS val_2026_02_28,
+             ROUND(SUM(CASE WHEN valuation_date = DATE '2026-03-31' THEN incurred_loss ELSE 0 END), 2) AS val_2026_03_31,
+             ROUND(SUM(CASE WHEN valuation_date = DATE '2026-04-30' THEN incurred_loss ELSE 0 END), 2) AS val_2026_04_30,
+             ROUND(
+               SUM(CASE WHEN valuation_date = DATE '2026-04-30' THEN incurred_loss ELSE 0 END)
+               / NULLIF(SUM(CASE WHEN valuation_date = DATE '2026-04-30' THEN earned_premium ELSE 0 END), 0),
+               4
+             ) AS actuarial_accident_month_loss_ratio
       FROM prod_db.conformed.fct_policy_valuation
       GROUP BY 1
       ORDER BY 1
