@@ -1,0 +1,99 @@
+name: palomar_cat_exposure_model
+description: "Domain-focused Semantic Model for Palomar Catastrophe (Cat) Risk, Building-Level TIV & AAL Accumulation, and Coastal Exposure."
+
+tables:
+  - name: exposure_valuation
+    base_table:
+      database: PROD_DB
+      schema: CONFORMED
+      table: FCT_EXPOSURE_VALUATION
+    time_dimensions:
+      - name: valuation_date
+        expr: VALUATION_DATE
+        data_type: DATE
+        synonyms: ["as of date", "exposure date"]
+    dimensions:
+      - name: golden_policy_id
+        expr: GOLDEN_POLICY_ID
+        data_type: TEXT
+      - name: golden_location_id
+        expr: GOLDEN_LOCATION_ID
+        data_type: TEXT
+      - name: peril_code
+        expr: PERIL_CODE
+        data_type: TEXT
+        synonyms: ["peril", "catastrophe peril", "hazard"]
+    measures:
+      - name: tiv_amount
+        expr: TIV_AMOUNT
+        data_type: NUMBER
+        default_aggregation: sum
+        synonyms: ["TIV", "total insured value", "building exposure"]
+      - name: limit_amount
+        expr: LIMIT_AMOUNT
+        data_type: NUMBER
+        default_aggregation: sum
+      - name: deductible_amount
+        expr: DEDUCTIBLE_AMOUNT
+        data_type: NUMBER
+        default_aggregation: avg
+      - name: aal_cat_model
+        expr: AAL_CAT_MODEL
+        data_type: NUMBER
+        default_aggregation: sum
+        synonyms: ["AAL", "average annual loss", "expected cat loss"]
+
+  - name: dim_location
+    base_table:
+      database: PROD_DB
+      schema: CONFORMED
+      table: DIM_LOCATION
+    dimensions:
+      - name: golden_location_id
+        expr: GOLDEN_LOCATION_ID
+        data_type: TEXT
+      - name: golden_building_id
+        expr: GOLDEN_BUILDING_ID
+        data_type: TEXT
+        synonyms: ["building id", "physical building", "accumulation key"]
+      - name: std_street
+        expr: STD_STREET
+        data_type: TEXT
+      - name: city
+        expr: CITY
+        data_type: TEXT
+      - name: state_code
+        expr: STATE_CODE
+        data_type: TEXT
+      - name: zip5
+        expr: ZIP5
+        data_type: TEXT
+
+relationships:
+  - name: exposure_to_location
+    left_table: exposure_valuation
+    right_table: dim_location
+    join_type: left_outer
+    relationship_type: many_to_one
+    relationship_columns:
+      - left_column: golden_location_id
+        right_column: golden_location_id
+
+verified_queries:
+  - name: building_level_cat_accumulation
+    question: "Show total building-level TIV and AAL catastrophe accumulation across distinct policies and suites."
+    sql: |
+      SELECT l.golden_building_id,
+             l.std_street,
+             l.city,
+             l.state_code,
+             e.peril_code,
+             COUNT(DISTINCT e.golden_policy_id)   AS distinct_policies,
+             COUNT(DISTINCT e.golden_location_id) AS distinct_suites,
+             SUM(e.tiv_amount)                    AS total_building_tiv,
+             SUM(e.aal_cat_model)                 AS total_building_aal
+      FROM prod_db.conformed.fct_exposure_valuation e
+      JOIN prod_db.conformed.dim_location l
+        ON e.golden_location_id = l.golden_location_id
+      GROUP BY 1, 2, 3, 4, 5
+      ORDER BY total_building_tiv DESC

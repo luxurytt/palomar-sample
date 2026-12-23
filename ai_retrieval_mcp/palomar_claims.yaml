@@ -1,0 +1,71 @@
+name: palomar_claims_model
+description: "Domain-focused Semantic Model for Palomar TPA Claims Transactions, Reporting Lag (IBNR), Severity, and Extracted PDF Loss Runs."
+
+tables:
+  - name: claim_transactions
+    base_table:
+      database: PROD_DB
+      schema: STAGING
+      table: STG_CLAIM_TRANSACTIONS
+    time_dimensions:
+      - name: accident_date
+        expr: ACCIDENT_DATE
+        data_type: DATE
+        synonyms: ["loss date", "date of loss", "DOL"]
+      - name: recorded_ts
+        expr: RECORDED_TS
+        data_type: TIMESTAMP_NTZ
+        synonyms: ["report date", "booked timestamp", "accounting date"]
+    dimensions:
+      - name: golden_claim_id
+        expr: GOLDEN_CLAIM_ID
+        data_type: TEXT
+      - name: golden_policy_id
+        expr: GOLDEN_POLICY_ID
+        data_type: TEXT
+      - name: golden_insured_id
+        expr: GOLDEN_INSURED_ID
+        data_type: TEXT
+      - name: peril_code
+        expr: PERIL_CODE
+        data_type: TEXT
+        synonyms: ["peril", "cause of loss"]
+      - name: claim_status
+        expr: CLAIM_STATUS
+        data_type: TEXT
+    measures:
+      - name: paid_loss_delta
+        expr: PAID_LOSS_DELTA
+        data_type: NUMBER
+        default_aggregation: sum
+        synonyms: ["paid loss", "claim payments"]
+      - name: reserve_delta
+        expr: RESERVE_DELTA
+        data_type: NUMBER
+        default_aggregation: sum
+        synonyms: ["case reserves", "open reserves"]
+      - name: incurred_loss_delta
+        expr: INCURRED_LOSS_DELTA
+        data_type: NUMBER
+        default_aggregation: sum
+        synonyms: ["incurred loss", "total loss"]
+
+metrics:
+  - name: avg_reporting_lag_days
+    description: "Average days between accident_date and recorded_ts (measures IBNR reporting lag)."
+    expr: AVG(DATEDIFF('day', accident_date, recorded_ts::DATE))
+    synonyms: ["IBNR lag", "claim reporting delay"]
+
+verified_queries:
+  - name: claims_reporting_lag_by_peril
+    question: "What is total incurred loss and average reporting lag (days) by peril?"
+    sql: |
+      SELECT peril_code,
+             COUNT(DISTINCT golden_claim_id) AS claim_count,
+             SUM(paid_loss_delta)            AS total_paid_loss,
+             SUM(reserve_delta)              AS total_case_reserves,
+             SUM(incurred_loss_delta)        AS total_incurred_loss,
+             ROUND(AVG(DATEDIFF('day', accident_date, recorded_ts::DATE)), 1) AS avg_reporting_lag_days
+      FROM prod_db.staging.stg_claim_transactions
+      GROUP BY 1
+      ORDER BY total_incurred_loss DESC
