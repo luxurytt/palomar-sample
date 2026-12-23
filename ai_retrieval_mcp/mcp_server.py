@@ -47,13 +47,16 @@ def get_insured_summary(golden_insured_id: str) -> str:
 
 
 @mcp.tool()
-def search_underwriting_docs(query: str, limit: int = 3) -> str:
-    """Hybrid RAG search over submissions, endorsements, and claim notes via Cortex Search."""
-    payload = json.dumps({
+def search_underwriting_docs(query: str, policy_number: str = "", limit: int = 3) -> str:
+    """Hybrid RAG search over chunked submissions, endorsements, and claim notes via Cortex Search."""
+    req = {
         "query": query,
-        "columns": ["doc_id", "policy_number", "doc_type", "doc_text"],
+        "columns": ["doc_id", "policy_number", "page_number", "doc_type", "chunk_text"],
         "limit": limit,
-    })
+    }
+    if policy_number:
+        req["filter"] = {"@eq": {"policy_number": policy_number}}
+    payload = json.dumps(req)
     with _get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             "SELECT SNOWFLAKE.CORTEX.SEARCH_PREVIEW('ML_DB.RETRIEVAL.PALOMAR_DOCS_SEARCH', %s)",
