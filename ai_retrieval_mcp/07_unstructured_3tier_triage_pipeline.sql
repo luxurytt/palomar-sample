@@ -148,7 +148,7 @@ CREATE OR REPLACE TABLE ML_DB.RETRIEVAL.TIER2_EXTRACTED_FACTS (
     claim_count             INT,
     sql_sum_incurred        NUMBER(18,2),
     printed_grand_total     NUMBER(18,2),
-    reconciliation_diff     NUMBER(18,2),
+    reconciliation_status   STRING, -- 'MATCHED' | 'NO_FOOTER_TOTAL'
     tiv_amount              NUMBER(18,2),
     confidence_score        FLOAT,
     claims_json             VARIANT,
@@ -197,7 +197,7 @@ SELECT
     AI_COMPLETE(
         model => 'llama3.1-70b',
         prompt => 'Extract unique atomic prior claims (deduplicated across pages — do NOT double-count adjuster notes!), ' ||
-                  'the document printed_grand_total (0 if no claims), and tiv_amount (0 if not stated). ' ||
+                  'the document printed_grand_total (return null if NO summary grand total is printed on the document), and tiv_amount (0 if not stated). ' ||
                   'Set confidence_score (0.0-1.0). Document:\n' || full_doc_text,
         response_format => {
             'type': 'json',
@@ -220,7 +220,7 @@ SELECT
                             'required': ['claim_number', 'paid_loss', 'case_reserve', 'incurred_loss', 'page_number']
                         }
                     },
-                    'printed_grand_total': {'type': 'number'},
+                    'printed_grand_total': {'type': ['number', 'null']},
                     'tiv_amount':          {'type': 'number'},
                     'confidence_score':    {'type': 'number'}
                 },
@@ -261,28 +261,32 @@ SELECT
     r.policy_number,
     r.doc_category,
     COALESCE(m.claim_count, 0)                     AS claim_count,
-    COALESCE(m.sql_sum_incurred, 0)::NUMBER(18,2)  AS sql_sum_incurred,
+    COALESCE(m.sql_sum_incurred, 0)::NUMBER(18,2)      AS sql_sum_incurred,
     r.raw_llm_output:printed_grand_total::NUMBER(18,2) AS printed_grand_total,
-    (COALESCE(m.sql_sum_incurred, 0) - COALESCE(r.raw_llm_output:printed_grand_total::NUMBER(18,2), 0))::NUMBER(18,2) AS reconciliation_diff,
-    COALESCE(m.total_row_math_errors, 0)           AS total_row_math_errors,
-    r.raw_llm_output:tiv_amount::NUMBER(18,2)      AS tiv_amount,
-    r.raw_llm_output:confidence_score::FLOAT       AS confidence_score,
-    r.raw_llm_output:claims                        AS claims_json,
+    CASE
+        WHEN r.raw_llm_output:printed_grand_total IS NULL THEN 'NO_FOOTER_TOTAL'
+        WHEN COALESCE(m.sql_sum_incurred, 0) = r.raw_llm_output:printed_grand_total::NUMBER(18,2) THEN 'MATCHED'
+        ELSE 'MISMATCH'
+    END AS reconciliation_status,
+    COALESCE(m.total_row_math_errors, 0)               AS total_row_math_errors,
+    r.raw_llm_output:tiv_amount::NUMBER(18,2)          AS tiv_amount,
+    r.raw_llm_output:confidence_score::FLOAT           AS confidence_score,
+    r.raw_llm_output:claims                            AS claims_json,
     r.raw_llm_output
 FROM TMP_TIER2_RAW_EXTRACTS r
 LEFT JOIN doc_math m ON r.doc_id = m.doc_id;
 
--- Route High-Confidence (>= 0.90) AND $0.00 Accounting Tie-Out -> Governed SQL Table
+-- Route High-Confidence (>= 0.90) AND Valid Accounting (MATCHED or NO_FOOTER_TOTAL) -> Governed SQL Table
 INSERT INTO ML_DB.RETRIEVAL.TIER2_EXTRACTED_FACTS
-    (doc_id, policy_number, doc_category, claim_count, sql_sum_incurred, printed_grand_total, reconciliation_diff, tiv_amount, confidence_score, claims_json)
+    (doc_id, policy_number, doc_category, claim_count, sql_sum_incurred, printed_grand_total, reconciliation_status, tiv_amount, confidence_score, claims_json)
 SELECT
     doc_id, policy_number, doc_category, claim_count, sql_sum_incurred,
-    printed_grand_total, reconciliation_diff, tiv_amount, confidence_score, claims_json
+    printed_grand_total, reconciliation_status, tiv_amount, confidence_score, claims_json
 FROM TMP_TIER2_RECONCILED
 WHERE raw_llm_output IS NOT NULL
   AND confidence_score >= 0.90
   AND total_row_math_errors = 0
-  AND reconciliation_diff = 0;
+  AND reconciliation_status != 'MISMATCH';
 
 -- Route Math Mismatches OR Low-Confidence (< 0.90) -> HITL Review Queue
 INSERT INTO ML_DB.RETRIEVAL.TIER2_HITL_REVIEW_QUEUE
@@ -292,7 +296,7 @@ SELECT
     CASE
         WHEN raw_llm_output IS NULL THEN 'NULL_EXTRACTION'
         WHEN total_row_math_errors > 0 THEN 'ROW_PAID_PLUS_RESERVE_MISMATCH'
-        WHEN reconciliation_diff != 0 THEN 'ACCOUNTING_GRAND_TOTAL_MISMATCH'
+        WHEN reconciliation_status = 'MISMATCH' THEN 'ACCOUNTING_GRAND_TOTAL_MISMATCH'
         WHEN confidence_score < 0.90 THEN 'LOW_CONFIDENCE_REVIEW'
         ELSE 'DOMAIN_RULE_VIOLATION'
     END,
@@ -301,7 +305,7 @@ FROM TMP_TIER2_RECONCILED
 WHERE raw_llm_output IS NULL
    OR confidence_score < 0.90
    OR total_row_math_errors > 0
-   OR reconciliation_diff != 0;
+   OR reconciliation_status = 'MISMATCH';
 
 -- -----------------------------------------------------------------------------
 -- STEP 4: TIER 3 — Page-Split & Chunked Hybrid RAG (Narrative Docs ONLY!)
