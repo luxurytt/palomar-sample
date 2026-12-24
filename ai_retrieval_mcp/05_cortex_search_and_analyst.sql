@@ -122,9 +122,8 @@ WITH parsed_pages AS (
         CURRENT_TIMESTAMP() AS created_at
     FROM DIRECTORY(@ML_DB.RETRIEVAL.RAW_PDF_STAGE),
     LATERAL FLATTEN(
-        input => SNOWFLAKE.CORTEX.PARSE_DOCUMENT(
-            @ML_DB.RETRIEVAL.RAW_PDF_STAGE,
-            RELATIVE_PATH,
+        input => AI_PARSE_DOCUMENT(
+            TO_FILE('@ML_DB.RETRIEVAL.RAW_PDF_STAGE', RELATIVE_PATH),
             {'mode': 'LAYOUT', 'page_split': TRUE}
         ):pages
     ) p

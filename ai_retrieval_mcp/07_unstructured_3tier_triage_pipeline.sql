@@ -83,9 +83,8 @@ WITH page1_sample AS (
         m.file_ext,
         -- Grab ONLY Page 1 (index 0) and truncate to 1,500 chars for ultra-cheap triage!
         LEFT(
-            SNOWFLAKE.CORTEX.PARSE_DOCUMENT(
-                @ML_DB.RETRIEVAL.RAW_DOCS_STAGE,
-                m.relative_path,
+            AI_PARSE_DOCUMENT(
+                TO_FILE('@ML_DB.RETRIEVAL.RAW_DOCS_STAGE', m.relative_path),
                 {'mode': 'OCR', 'page_split': TRUE}
             ):pages[0]:content::STRING,
             1500
@@ -169,9 +168,8 @@ WITH tier2_pages AS (
         p.value:content::STRING AS page_text
     FROM ML_DB.RETRIEVAL.DOC_TRIAGE_RESULTS t,
     LATERAL FLATTEN(
-        input => SNOWFLAKE.CORTEX.PARSE_DOCUMENT(
-            @ML_DB.RETRIEVAL.RAW_DOCS_STAGE,
-            t.relative_path,
+        input => AI_PARSE_DOCUMENT(
+            TO_FILE('@ML_DB.RETRIEVAL.RAW_DOCS_STAGE', t.relative_path),
             {'mode': 'LAYOUT', 'page_split': TRUE}
         ):pages
     ) p
@@ -262,9 +260,8 @@ WITH tier3_pages AS (
         p.value:content::STRING AS page_text
     FROM ML_DB.RETRIEVAL.DOC_TRIAGE_RESULTS t,
     LATERAL FLATTEN(
-        input => SNOWFLAKE.CORTEX.PARSE_DOCUMENT(
-            @ML_DB.RETRIEVAL.RAW_DOCS_STAGE,
-            t.relative_path,
+        input => AI_PARSE_DOCUMENT(
+            TO_FILE('@ML_DB.RETRIEVAL.RAW_DOCS_STAGE', t.relative_path),
             {'mode': 'LAYOUT', 'page_split': TRUE}
         ):pages
     ) p
