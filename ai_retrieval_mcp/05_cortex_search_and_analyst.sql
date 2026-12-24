@@ -51,62 +51,41 @@ WHERE doc_type = 'LOSS_RUN_PDF';
 
 -- Schema Validation + Confidence Gate (>= 0.90 -> Governed SQL Table for Exact Math)
 CREATE OR REPLACE TABLE ML_DB.RETRIEVAL.EXTRACTED_LOSS_RUNS AS
-WITH parsed AS (
-    SELECT
-        doc_id,
-        policy_number,
-        insured_name,
-        page_number,
-        TRY_PARSE_JSON(raw_llm_output::STRING) AS j,
-        raw_llm_output,
-        doc_text
-    FROM ML_DB.RETRIEVAL.EXTRACTED_LOSS_RUNS_RAW
-)
 SELECT
     doc_id,
     policy_number,
     insured_name,
     page_number,
-    j:claim_count::INT                AS claim_count,
-    j:summary_total_incurred::NUMBER(18,2) AS summary_total_incurred,
-    j:perils                          AS perils,
-    j:confidence_score::FLOAT         AS confidence_score,
-    CURRENT_TIMESTAMP()               AS extracted_at
-FROM parsed
-WHERE j IS NOT NULL
-  AND j:claim_count::INT >= 0
-  AND j:summary_total_incurred::NUMBER(18,2) >= 0
-  AND COALESCE(j:confidence_score::FLOAT, 0) >= 0.90;
+    raw_llm_output:claim_count::INT                AS claim_count,
+    raw_llm_output:summary_total_incurred::NUMBER(18,2) AS summary_total_incurred,
+    raw_llm_output:perils                          AS perils,
+    raw_llm_output:confidence_score::FLOAT         AS confidence_score,
+    CURRENT_TIMESTAMP()                            AS extracted_at
+FROM ML_DB.RETRIEVAL.EXTRACTED_LOSS_RUNS_RAW
+WHERE raw_llm_output IS NOT NULL
+  AND raw_llm_output:claim_count::INT >= 0
+  AND raw_llm_output:summary_total_incurred::NUMBER(18,2) >= 0
+  AND COALESCE(raw_llm_output:confidence_score::FLOAT, 0) >= 0.90;
 
--- Human-in-the-Loop (HITL) Queue: Catches invalid JSON, negative values, or confidence < 0.90
+-- Human-in-the-Loop (HITL) Queue: Catches NULL outputs, negative values, or confidence < 0.90
 CREATE OR REPLACE TABLE ML_DB.RETRIEVAL.EXTRACTION_HITL_QUEUE AS
-WITH parsed AS (
-    SELECT
-        doc_id,
-        policy_number,
-        insured_name,
-        page_number,
-        TRY_PARSE_JSON(raw_llm_output::STRING) AS j,
-        raw_llm_output
-    FROM ML_DB.RETRIEVAL.EXTRACTED_LOSS_RUNS_RAW
-)
 SELECT
     doc_id,
     policy_number,
     insured_name,
     page_number,
     CASE
-        WHEN j IS NULL THEN 'INVALID_JSON_SCHEMA'
-        WHEN COALESCE(j:confidence_score::FLOAT, 0) < 0.90 THEN 'LOW_CONFIDENCE_REVIEW'
+        WHEN raw_llm_output IS NULL THEN 'NULL_EXTRACTION_OUTPUT'
+        WHEN COALESCE(raw_llm_output:confidence_score::FLOAT, 0) < 0.90 THEN 'LOW_CONFIDENCE_REVIEW'
         ELSE 'DOMAIN_RULE_VIOLATION'
     END AS review_reason,
     raw_llm_output,
     CURRENT_TIMESTAMP() AS queued_at
-FROM parsed
-WHERE j IS NULL
-   OR j:claim_count::INT < 0
-   OR j:summary_total_incurred::NUMBER(18,2) < 0
-   OR COALESCE(j:confidence_score::FLOAT, 0) < 0.90;
+FROM ML_DB.RETRIEVAL.EXTRACTED_LOSS_RUNS_RAW
+WHERE raw_llm_output IS NULL
+   OR raw_llm_output:claim_count::INT < 0
+   OR raw_llm_output:summary_total_incurred::NUMBER(18,2) < 0
+   OR COALESCE(raw_llm_output:confidence_score::FLOAT, 0) < 0.90;
 
 -- -----------------------------------------------------------------------------
 -- TIER 3: Narrative Docs -> Chunked Table (with page_number) + Cortex Search RAG
