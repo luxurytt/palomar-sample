@@ -99,25 +99,29 @@ classified AS (
         relative_path,
         file_ext,
         AI_COMPLETE(
-            model => 'llama3.1-8b',   -- Fast, cheap 8B model for high-volume triage!
-            prompt => 'Classify this insurance document from its filename and Page 1 snippet. ' ||
-                      'Route ACORD applications and Loss Runs to TIER_2_STRUCTURED_EXTRACT; ' ||
-                      'Policy Wordings, Endorsements, and Adjuster Reports to TIER_3_RAG_NARRATIVE; ' ||
-                      'Marketing brochures, blank scans, or logos to TIER_1_ARCHIVE_NOISE. ' ||
-                      'Filename: ' || relative_path || ' | Page 1: ' || COALESCE(page1_snippet, ''),
+            model => 'llama3.1-70b',   -- 70B gives far higher multi-field JSON classification accuracy than 8B!
+            prompt => 'You are a P&C insurance document router. Classify this PDF strictly using its filename and Page 1 text:\n' ||
+                      '- If it is an ACORD application (e.g., ACORD 125/140) -> triage_tier = TIER_2_STRUCTURED_EXTRACT, doc_category = ACORD_APP\n' ||
+                      '- If it is a Loss Run / prior claims history report -> triage_tier = TIER_2_STRUCTURED_EXTRACT, doc_category = LOSS_RUN\n' ||
+                      '- If it is a Policy Wording, Endorsement, or ISO Form (e.g., CP 10 30) -> triage_tier = TIER_3_RAG_NARRATIVE, doc_category = ENDORSEMENT or POLICY_WORDING\n' ||
+                      '- If it is a marketing brochure, flyer, or non-insurance noise -> triage_tier = TIER_1_ARCHIVE_NOISE, doc_category = NOISE\n' ||
+                      'Filename: ' || relative_path || '\nPage 1: ' || COALESCE(page1_snippet, ''),
             response_format => {
                 'type': 'json',
                 'schema': {
                     'type': 'object',
                     'properties': {
                         'triage_tier':   {'type': 'string', 'enum': ['TIER_1_ARCHIVE_NOISE', 'TIER_2_STRUCTURED_EXTRACT', 'TIER_3_RAG_NARRATIVE']},
-                        'doc_category':  {'type': 'string', 'enum': ['ACORD_APP', 'LOSS_RUN', 'POLICY_WORDING', 'ENDORSEMENT', 'CLAIM_NOTE', 'NOISE']},
-                        'policy_number': {'type': 'string'}
+                        'doc_category':  {'type': 'string', 'enum': ['ACORD_APP', 'LOSS_RUN', 'POLICY_WORDING', 'ENDORSEMENT', 'CLAIM_NOTE', 'NOISE']}
                     },
-                    'required': ['triage_tier', 'doc_category', 'policy_number']
+                    'required': ['triage_tier', 'doc_category']
                 }
             }
-        ) AS cls
+        ) AS cls,
+        COALESCE(
+            REGEXP_SUBSTR(relative_path, 'PLM-[0-9]{4}-[0-9]{5}'),
+            REGEXP_SUBSTR(page1_snippet, 'PLM-[0-9]{4}-[0-9]{5}')
+        ) AS policy_number
     FROM page1_sample
 )
 SELECT
@@ -126,7 +130,7 @@ SELECT
     file_ext,
     cls:triage_tier::STRING   AS triage_tier,
     cls:doc_category::STRING  AS doc_category,
-    NULLIF(cls:policy_number::STRING, '') AS policy_number
+    policy_number
 FROM classified;
 
 -- -----------------------------------------------------------------------------
