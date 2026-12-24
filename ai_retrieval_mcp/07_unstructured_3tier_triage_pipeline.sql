@@ -264,13 +264,13 @@ SELECT
     COALESCE(m.sql_sum_incurred, 0)::NUMBER(18,2)      AS sql_sum_incurred,
     r.raw_llm_output:printed_grand_total::NUMBER(18,2) AS printed_grand_total,
     CASE
-        WHEN r.raw_llm_output:printed_grand_total IS NULL THEN 'NO_FOOTER_TOTAL'
+        WHEN r.raw_llm_output:printed_grand_total::NUMBER(18,2) IS NULL THEN 'NO_FOOTER_TOTAL'
         WHEN COALESCE(m.sql_sum_incurred, 0) = r.raw_llm_output:printed_grand_total::NUMBER(18,2) THEN 'MATCHED'
         ELSE 'MISMATCH'
     END AS reconciliation_status,
     COALESCE(m.total_row_math_errors, 0)               AS total_row_math_errors,
-    r.raw_llm_output:tiv_amount::NUMBER(18,2)          AS tiv_amount,
-    r.raw_llm_output:confidence_score::FLOAT           AS confidence_score,
+    COALESCE(r.raw_llm_output:tiv_amount::NUMBER(18,2), 0) AS tiv_amount,
+    COALESCE(r.raw_llm_output:confidence_score::FLOAT, 0)  AS confidence_score,
     r.raw_llm_output:claims                            AS claims_json,
     r.raw_llm_output
 FROM TMP_TIER2_RAW_EXTRACTS r
@@ -340,6 +340,10 @@ WITH tier3_pages AS (
     ) p
     WHERE t.triage_tier = 'TIER_3_RAG_NARRATIVE'
       AND t.file_ext = 'PDF'
+      AND NOT EXISTS (
+          SELECT 1 FROM ML_DB.RETRIEVAL.TIER3_DOC_CHUNKS existing
+          WHERE existing.doc_id = t.doc_id
+      )
 )
 SELECT
     doc_id,
