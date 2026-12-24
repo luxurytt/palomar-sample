@@ -29,10 +29,21 @@ SELECT
     insured_name,
     1 AS page_number,
     AI_COMPLETE(
-        'llama3.1-70b',
-        'Extract prior claims from this loss run as a JSON object with keys: ' ||
-        '{"claim_count": int, "summary_total_incurred": number, "perils": [string], "confidence_score": number}. ' ||
-        'confidence_score must be between 0.0 and 1.0. Return ONLY valid JSON. Text: ' || doc_text
+        model => 'llama3.1-70b',
+        prompt => 'Extract prior claims from this loss run. Set confidence_score between 0.0 and 1.0 based on extraction clarity. Text: ' || doc_text,
+        response_format => {
+            'type': 'json',
+            'schema': {
+                'type': 'object',
+                'properties': {
+                    'claim_count':            {'type': 'integer'},
+                    'summary_total_incurred': {'type': 'number'},
+                    'perils':                 {'type': 'array', 'items': {'type': 'string'}},
+                    'confidence_score':       {'type': 'number'}
+                },
+                'required': ['claim_count', 'summary_total_incurred', 'perils', 'confidence_score']
+            }
+        }
     ) AS raw_llm_output,
     doc_text
 FROM RAW_DB.INSURANCE.RAW_UNSTRUCTURED_DOCS
