@@ -137,39 +137,47 @@ FROM classified;
 -- STEP 3: TIER 2 — Full Layout Structured Extraction (High-Value PDFs ONLY!)
 --   - Uses larger 70B model + response_format JSON Schema ONLY on Tier 2 PDFs
 --   - Confidence >= 0.90 -> Governed SQL Table (SQL does all math!)
---   - Confidence < 0.90  -> Human-in-the-Loop (HITL) Review Queue (~9% exceptions)
+--   - Confidence < 0.90 OR Math Reconciliation Mismatch -> HITL Review Queue
+--   - Extracts atomic claims[] array + printed_grand_total so SQL does ALL math
+--     and checks SUM(incurred) == printed_grand_total (zero Page-2 double-counting!)
 -- -----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS ML_DB.RETRIEVAL.TIER2_EXTRACTED_FACTS (
+CREATE OR REPLACE TABLE ML_DB.RETRIEVAL.TIER2_EXTRACTED_FACTS (
     doc_id                  STRING,
     policy_number           STRING,
     doc_category            STRING,
-    page_number             INT,
     claim_count             INT,
-    summary_total_incurred  NUMBER(18,2),
+    sql_sum_incurred        NUMBER(18,2),
+    printed_grand_total     NUMBER(18,2),
+    reconciliation_diff     NUMBER(18,2),
     tiv_amount              NUMBER(18,2),
     confidence_score        FLOAT,
+    claims_json             VARIANT,
     extracted_at            TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP()
 );
 
-CREATE TABLE IF NOT EXISTS ML_DB.RETRIEVAL.TIER2_HITL_REVIEW_QUEUE (
-    doc_id            STRING,
-    relative_path     STRING,
-    page_number       INT,
-    review_reason     STRING,
-    raw_llm_output    VARIANT,
-    queued_at         TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP()
+CREATE OR REPLACE TABLE ML_DB.RETRIEVAL.TIER2_HITL_REVIEW_QUEUE (
+    doc_id              STRING,
+    relative_path       STRING,
+    review_reason       STRING,
+    sql_sum_incurred    NUMBER(18,2),
+    printed_grand_total NUMBER(18,2),
+    raw_llm_output      VARIANT,
+    queued_at           TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP()
 );
 
--- Page-level structured extraction for large Tier 2 PDFs (avoids blowing LLM context window!)
+-- Document-level extraction (combines pages with [PAGE N] markers to avoid Page-2 double-counting!)
+-- For huge 50-200 page PDFs in prod, batch 5-10 pages with 1-page overlap & dedupe by claim_number in SQL.
 CREATE OR REPLACE TEMP TABLE TMP_TIER2_RAW_EXTRACTS AS
-WITH tier2_pages AS (
+WITH tier2_docs AS (
     SELECT
         t.doc_id,
         t.relative_path,
         t.policy_number,
         t.doc_category,
-        p.value:index::INT + 1  AS page_number,
-        p.value:content::STRING AS page_text
+        LISTAGG(
+            '[PAGE ' || (p.value:index::INT + 1) || ']\n' || p.value:content::STRING,
+            '\n\n'
+        ) WITHIN GROUP (ORDER BY p.value:index::INT) AS full_doc_text
     FROM ML_DB.RETRIEVAL.DOC_TRIAGE_RESULTS t,
     LATERAL FLATTEN(
         input => AI_PARSE_DOCUMENT(
@@ -179,64 +187,121 @@ WITH tier2_pages AS (
     ) p
     WHERE t.triage_tier = 'TIER_2_STRUCTURED_EXTRACT'
       AND t.file_ext = 'PDF'
+    GROUP BY 1, 2, 3, 4
 )
 SELECT
     doc_id,
     relative_path,
     policy_number,
     doc_category,
-    page_number,
     AI_COMPLETE(
         model => 'llama3.1-70b',
-        prompt => 'Extract structured P&C insurance metrics from this page. Use 0 if not present on page. ' ||
-                  'Set confidence_score (0.0-1.0). Page text: ' || page_text,
+        prompt => 'Extract unique atomic prior claims (deduplicated across pages — do NOT double-count adjuster notes!), ' ||
+                  'the document printed_grand_total (0 if no claims), and tiv_amount (0 if not stated). ' ||
+                  'Set confidence_score (0.0-1.0). Document:\n' || full_doc_text,
         response_format => {
             'type': 'json',
             'schema': {
                 'type': 'object',
                 'properties': {
-                    'claim_count':            {'type': 'integer'},
-                    'summary_total_incurred': {'type': 'number'},
-                    'tiv_amount':             {'type': 'number'},
-                    'confidence_score':       {'type': 'number'}
+                    'claims': {
+                        'type': 'array',
+                        'items': {
+                            'type': 'object',
+                            'properties': {
+                                'claim_number':  {'type': 'string'},
+                                'loss_date':     {'type': 'string'},
+                                'peril':         {'type': 'string'},
+                                'paid_loss':     {'type': 'number'},
+                                'case_reserve':  {'type': 'number'},
+                                'incurred_loss': {'type': 'number'},
+                                'page_number':   {'type': 'integer'}
+                            },
+                            'required': ['claim_number', 'paid_loss', 'case_reserve', 'incurred_loss', 'page_number']
+                        }
+                    },
+                    'printed_grand_total': {'type': 'number'},
+                    'tiv_amount':          {'type': 'number'},
+                    'confidence_score':    {'type': 'number'}
                 },
-                'required': ['claim_count', 'summary_total_incurred', 'tiv_amount', 'confidence_score']
+                'required': ['claims', 'printed_grand_total', 'tiv_amount', 'confidence_score']
             }
         }
     ) AS raw_llm_output
-FROM tier2_pages;
+FROM tier2_docs;
 
--- Route High-Confidence (>= 0.90) & Valid Rows -> Governed SQL Table
+-- Automated Accounting Cross-Check in SQL (NO LLM arithmetic trusted!)
+CREATE OR REPLACE TEMP TABLE TMP_TIER2_RECONCILED AS
+WITH dedup_claims AS (
+    SELECT
+        r.doc_id,
+        c.value:claim_number::STRING      AS claim_number,
+        c.value:paid_loss::NUMBER(18,2)   AS paid_loss,
+        c.value:case_reserve::NUMBER(18,2) AS case_reserve,
+        c.value:incurred_loss::NUMBER(18,2) AS incurred_loss,
+        CASE WHEN ABS((c.value:paid_loss::NUMBER(18,2) + c.value:case_reserve::NUMBER(18,2)) - c.value:incurred_loss::NUMBER(18,2)) = 0
+             THEN 0 ELSE 1 END AS row_math_error
+    FROM TMP_TIER2_RAW_EXTRACTS r,
+    LATERAL FLATTEN(input => r.raw_llm_output:claims, OUTER => TRUE) c
+    WHERE c.value IS NOT NULL
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY r.doc_id, c.value:claim_number::STRING ORDER BY c.value:page_number::INT) = 1
+),
+doc_math AS (
+    SELECT
+        doc_id,
+        COUNT(*)                 AS claim_count,
+        SUM(incurred_loss)       AS sql_sum_incurred,
+        SUM(row_math_error)      AS total_row_math_errors
+    FROM dedup_claims
+    GROUP BY 1
+)
+SELECT
+    r.doc_id,
+    r.relative_path,
+    r.policy_number,
+    r.doc_category,
+    COALESCE(m.claim_count, 0)                     AS claim_count,
+    COALESCE(m.sql_sum_incurred, 0)::NUMBER(18,2)  AS sql_sum_incurred,
+    r.raw_llm_output:printed_grand_total::NUMBER(18,2) AS printed_grand_total,
+    (COALESCE(m.sql_sum_incurred, 0) - COALESCE(r.raw_llm_output:printed_grand_total::NUMBER(18,2), 0))::NUMBER(18,2) AS reconciliation_diff,
+    COALESCE(m.total_row_math_errors, 0)           AS total_row_math_errors,
+    r.raw_llm_output:tiv_amount::NUMBER(18,2)      AS tiv_amount,
+    r.raw_llm_output:confidence_score::FLOAT       AS confidence_score,
+    r.raw_llm_output:claims                        AS claims_json,
+    r.raw_llm_output
+FROM TMP_TIER2_RAW_EXTRACTS r
+LEFT JOIN doc_math m ON r.doc_id = m.doc_id;
+
+-- Route High-Confidence (>= 0.90) AND $0.00 Accounting Tie-Out -> Governed SQL Table
 INSERT INTO ML_DB.RETRIEVAL.TIER2_EXTRACTED_FACTS
-    (doc_id, policy_number, doc_category, page_number, claim_count, summary_total_incurred, tiv_amount, confidence_score)
+    (doc_id, policy_number, doc_category, claim_count, sql_sum_incurred, printed_grand_total, reconciliation_diff, tiv_amount, confidence_score, claims_json)
 SELECT
-    doc_id, policy_number, doc_category, page_number,
-    raw_llm_output:claim_count::INT,
-    raw_llm_output:summary_total_incurred::NUMBER(18,2),
-    raw_llm_output:tiv_amount::NUMBER(18,2),
-    raw_llm_output:confidence_score::FLOAT
-FROM TMP_TIER2_RAW_EXTRACTS
+    doc_id, policy_number, doc_category, claim_count, sql_sum_incurred,
+    printed_grand_total, reconciliation_diff, tiv_amount, confidence_score, claims_json
+FROM TMP_TIER2_RECONCILED
 WHERE raw_llm_output IS NOT NULL
-  AND raw_llm_output:claim_count::INT >= 0
-  AND raw_llm_output:summary_total_incurred::NUMBER(18,2) >= 0
-  AND raw_llm_output:confidence_score::FLOAT >= 0.90;
+  AND confidence_score >= 0.90
+  AND total_row_math_errors = 0
+  AND reconciliation_diff = 0;
 
--- Route Low-Confidence (< 0.90) / Invalid Rows -> HITL Review Queue
+-- Route Math Mismatches OR Low-Confidence (< 0.90) -> HITL Review Queue
 INSERT INTO ML_DB.RETRIEVAL.TIER2_HITL_REVIEW_QUEUE
-    (doc_id, relative_path, page_number, review_reason, raw_llm_output)
+    (doc_id, relative_path, review_reason, sql_sum_incurred, printed_grand_total, raw_llm_output)
 SELECT
-    doc_id, relative_path, page_number,
+    doc_id, relative_path,
     CASE
         WHEN raw_llm_output IS NULL THEN 'NULL_EXTRACTION'
-        WHEN raw_llm_output:confidence_score::FLOAT < 0.90 THEN 'LOW_CONFIDENCE_REVIEW'
+        WHEN total_row_math_errors > 0 THEN 'ROW_PAID_PLUS_RESERVE_MISMATCH'
+        WHEN reconciliation_diff != 0 THEN 'ACCOUNTING_GRAND_TOTAL_MISMATCH'
+        WHEN confidence_score < 0.90 THEN 'LOW_CONFIDENCE_REVIEW'
         ELSE 'DOMAIN_RULE_VIOLATION'
     END,
-    raw_llm_output
-FROM TMP_TIER2_RAW_EXTRACTS
+    sql_sum_incurred, printed_grand_total, raw_llm_output
+FROM TMP_TIER2_RECONCILED
 WHERE raw_llm_output IS NULL
-   OR raw_llm_output:claim_count::INT < 0
-   OR raw_llm_output:summary_total_incurred::NUMBER(18,2) < 0
-   OR raw_llm_output:confidence_score::FLOAT < 0.90;
+   OR confidence_score < 0.90
+   OR total_row_math_errors > 0
+   OR reconciliation_diff != 0;
 
 -- -----------------------------------------------------------------------------
 -- STEP 4: TIER 3 — Page-Split & Chunked Hybrid RAG (Narrative Docs ONLY!)
