@@ -1,5 +1,5 @@
 palomar_snowflake:
-  target: prod
+  target: dev
   outputs:
     dev:
       type: snowflake

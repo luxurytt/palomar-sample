@@ -1,7 +1,7 @@
 # Password-free profiles.yml for Snowsight Native dbt Projects
 # (Uses your active Snowflake session credentials — safe for Git!)
 palomar_snowflake:
-  target: prod
+  target: dev
   outputs:
     dev:
       type: snowflake
