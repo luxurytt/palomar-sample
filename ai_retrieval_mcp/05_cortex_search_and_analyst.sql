@@ -57,7 +57,7 @@ WITH parsed AS (
         policy_number,
         insured_name,
         page_number,
-        TRY_PARSE_JSON(REGEXP_SUBSTR(raw_llm_output::STRING, '\\{[\\s\\S]*\\}')) AS j,
+        TRY_PARSE_JSON(raw_llm_output::STRING) AS j,
         raw_llm_output,
         doc_text
     FROM ML_DB.RETRIEVAL.EXTRACTED_LOSS_RUNS_RAW
@@ -86,7 +86,7 @@ WITH parsed AS (
         policy_number,
         insured_name,
         page_number,
-        TRY_PARSE_JSON(REGEXP_SUBSTR(raw_llm_output::STRING, '\\{[\\s\\S]*\\}')) AS j,
+        TRY_PARSE_JSON(raw_llm_output::STRING) AS j,
         raw_llm_output
     FROM ML_DB.RETRIEVAL.EXTRACTED_LOSS_RUNS_RAW
 )
